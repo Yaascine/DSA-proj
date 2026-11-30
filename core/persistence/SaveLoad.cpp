@@ -1,4 +1,6 @@
-// SaveLoad.cpp — canonical JSON (de)serialisation with nlohmann/json.
+// SaveLoad.cpp - canonical JSON (de)serialisation with nlohmann/json.
+// v1.1 (P3): humans also save the P3 attribute set, relative ids, target and memories.
+//            schemaVersion stays 1: the new keys are optional on load, so older saves still load.
 #include "core/persistence/SaveLoad.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -14,6 +16,17 @@ static json rngToJson(const Rng& r) {
 }
 static void rngFromJson(Rng& r, const json& j) {
     for (int i = 0; i < 4; ++i) r.s[i] = j[i].get<uint64_t>();
+}
+
+static json memoryToJson(const Memory& m) {
+    json a = json::array();
+    a.push_back(m.event);
+    a.push_back(m.tick);
+    a.push_back(m.other);
+    a.push_back(m.salience);
+    a.push_back(m.valence);
+    a.push_back(m.confidence);
+    return a;
 }
 
 std::string toJson(const Simulation& sim) {
@@ -53,11 +66,23 @@ std::string toJson(const Simulation& sim) {
     const auto& hs = sim.humans();
     for (size_t i = 0; i < hs.size(); ++i) { // ascending ID order
         const Human& h = hs[i];
+        json attrs = json::array();
+        for (int a = 0; a < ATTR_COUNT; ++a) attrs.push_back(*h.attr((Attr)a));
+        json mem = json::array();
+        for (int k = 0; k < h.memoryCount && k < MEMORY_SLOTS; ++k) mem.push_back(memoryToJson(h.memory[k]));
         humans.push_back({{"id", h.id}, {"name", h.name}, {"ageDays", h.ageDays},
             {"alive", h.alive}, {"pos", {h.pos.x, h.pos.y}}, {"hunger", h.hunger},
             {"health", h.health}, {"wealth", h.wealth}, {"happiness", h.happiness},
             {"inv", {h.inv.food, h.inv.water, h.inv.wood, h.inv.stone}},
-            {"action", (int)h.action}});
+            {"action", (int)h.action},
+            {"attrs", attrs},
+            {"parent", {h.parent[0], h.parent[1]}},
+            {"partner", h.partner},
+            {"settlement", h.settlement},
+            {"target", {h.target.x, h.target.y}},
+            {"lastHungerEvent", h.lastHungerEvent},
+            {"hungerFlag", h.hungerFlag},
+            {"memory", mem}});
     }
     j["humans"] = humans;
 
@@ -141,6 +166,36 @@ bool fromJson(Simulation& sim, const std::string& text) {
         hu.inv = {h["inv"][0].get<int>(), h["inv"][1].get<int>(),
                   h["inv"][2].get<int>(), h["inv"][3].get<int>()};
         hu.action = (ActionType)h["action"].get<int>();
+
+        // P3 v1 keys (optional on load)
+        if (h.contains("attrs") && h["attrs"].is_array()) {
+            for (int a = 0; a < ATTR_COUNT && a < (int)h["attrs"].size(); ++a)
+                *hu.attr((Attr)a) = h["attrs"][(size_t)a].get<int>();
+        }
+        if (h.contains("parent") && h["parent"].is_array() && h["parent"].size() == 2) {
+            hu.parent[0] = h["parent"][0].get<HumanId>();
+            hu.parent[1] = h["parent"][1].get<HumanId>();
+        }
+        hu.partner = h.value("partner", -1);
+        hu.settlement = h.value("settlement", -1);
+        if (h.contains("target") && h["target"].is_array() && h["target"].size() == 2)
+            hu.target = {(int16_t)h["target"][0].get<int>(), (int16_t)h["target"][1].get<int>()};
+        hu.lastHungerEvent = h.value("lastHungerEvent", -1);
+        hu.hungerFlag = h.value("hungerFlag", false);
+        if (h.contains("memory") && h["memory"].is_array()) {
+            int k = 0;
+            for (const json& mm : h["memory"]) {
+                if (k >= MEMORY_SLOTS) break;
+                Memory& mem = hu.memory[k++];
+                mem.event = mm[0].get<EventId>();
+                mem.tick = mm[1].get<Tick>();
+                mem.other = mm[2].get<HumanId>();
+                mem.salience = mm[3].get<int>();
+                mem.valence = mm[4].get<int>();
+                mem.confidence = mm[5].get<int>();
+            }
+            hu.memoryCount = k;
+        }
         hs.push_back(std::move(hu));
     }
 
