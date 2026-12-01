@@ -42,3 +42,4 @@ New stateHash after Human.h v1: 0x858ca1c559fadfd3
 
 | 1 | D6 Human stores only a target tile | P2 | asked |
 
+Day 2 p3run stateHash (seed 42, 60 days, pop 80): 0x85392a45105b4c14

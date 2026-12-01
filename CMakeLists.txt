@@ -38,3 +38,6 @@ target_link_libraries(seedhunt PRIVATE tge_core)
 if(WIN32 AND EXISTS ${CMAKE_SOURCE_DIR}/gui/CMakeLists.txt)
   add_subdirectory(gui)
 endif()
+# --- P3 headless runner ---
+add_executable(p3run tools/P3Run.cpp)
+target_link_libraries(p3run PRIVATE tge_core)
