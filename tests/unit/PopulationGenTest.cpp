@@ -70,10 +70,41 @@ TEST_CASE("Every Attr maps to a distinct Human field") {
 }
 
 TEST_CASE("DeathCause values match the Narrator's cause table") {
-    CHECK(obituaryFor(tge::DeathCause::Starvation).find("Cause of death: starvation") != std::string::npos);
-    CHECK(obituaryFor(tge::DeathCause::OldAge).find("Cause of death: old age") != std::string::npos);
-    CHECK(obituaryFor(tge::DeathCause::Fire).find("Cause of death: fire") != std::string::npos);
-    CHECK(obituaryFor(tge::DeathCause::Flood).find("Cause of death: flood") != std::string::npos);
+    // Causes 0..6 are in the narrator today; Thirst (7) needs "case 7" from P1 (asked), so for 7
+    // we only check our own name. When P1 adds it, extend the loop bound to 7.
+    for (int c = 0; c <= 6; ++c) {
+        tge::DeathCause cause = (tge::DeathCause)c;
+        std::string expected = std::string("Cause of death: ") + tge::deathCauseName(cause);
+        INFO(expected);
+        CHECK(obituaryFor(cause).find(expected) != std::string::npos);
+    }
+    CHECK(std::string(tge::deathCauseName(tge::DeathCause::Thirst)) == "thirst");
+    CHECK(std::string(tge::deathCauseName(tge::DeathCause::Violence)) == "a feud");
+}
+
+TEST_CASE("setAttr is the single clamp: 0..100, wealth up to WEALTH_MAX, COUNT ignored") {
+    tge::Human h;
+    h.setAttr(tge::Attr::Hunger, 150);   CHECK(h.hunger == 100);
+    h.setAttr(tge::Attr::Hunger, -20);   CHECK(h.hunger == 0);
+    h.setAttr(tge::Attr::Greed, 77);     CHECK(h.greed == 77);
+    h.setAttr(tge::Attr::Wealth, 5000);  CHECK(h.wealth == 5000);
+    h.setAttr(tge::Attr::Wealth, tge::WEALTH_MAX + 5); CHECK(h.wealth == tge::WEALTH_MAX);
+    h.setAttr(tge::Attr::Wealth, -1);    CHECK(h.wealth == 0);
+    int before = h.hunger;
+    h.setAttr(tge::Attr::COUNT, 50);     CHECK(h.hunger == before);   // no crash, nothing changed
+}
+
+TEST_CASE("Human v1.1: Farm, farming and creativity are gone") {
+    CHECK(tge::ATTR_COUNT == 22);
+    CHECK(tge::ACTION_COUNT == 17);
+    for (int a = 0; a < tge::ATTR_COUNT; ++a) {
+        std::string n = tge::attrName((tge::Attr)a);
+        CHECK(n != "farming");
+        CHECK(n != "creativity");
+    }
+    CHECK(tge::ATTR_FIRST_TRAIT == (int)tge::Attr::Greed);
+    CHECK(tge::ATTR_LAST_TRAIT == (int)tge::Attr::Fighting);
+    CHECK(tge::ATTR_LAST_TRAIT - tge::ATTR_FIRST_TRAIT + 1 == 12);   // traits stay contiguous
 }
 
 TEST_CASE("Human hash covers the P3 fields and ignores lastWhy") {
@@ -157,7 +188,7 @@ TEST_CASE("PopulationGen output is valid") {
             for (int a = tge::ATTR_FIRST_TRAIT; a <= tge::ATTR_LAST_TRAIT; ++a) {
                 int d = *h.attr((tge::Attr)a) - t[k].mean[a];
                 if (d < 0) d = -d;
-                if (d > tune.popNoise) ok = false;
+                if (d > tune.human.popNoise) ok = false;
             }
             nearSome = ok;
         }
