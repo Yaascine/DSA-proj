@@ -45,17 +45,67 @@ struct HumanTuning {
     int wDrinkNear            = 2;    // Drink: water is close
     int wRestTired            = 1;    // Rest: tiredness (quadratic)
 
-    // ---- Crime (Day 4+) ----
-    int hoardLimit            = 12;
-    int hoardTrustHit         = 10;
-    int theftRadius           = 3;
-    int witnessRadius         = 4;
-    int theftChancePct        = 8;    // original P1 skeleton field (not used yet)
+    // ---- Carrying (Day 4) ----
+    int carryMax              = 16;   // most food one human can carry; Hoard fills the pack to this
 
-    // ---- Rumors and memory (Day 5+) ----
+    // ---- Steal (Day 4): needs a hungry thief + a victim with food within theftRadius ----
+    int theftRadius           = 3;    // victim must be within this many tiles (Chebyshev distance)
+    int witnessRadius         = 4;    // humans within this many tiles of the thief see the theft
+    int stealHungerMin        = 70;   // NEED: below this unmet hunger nobody steals, whatever their traits (= the Hunger event level)
+    int stealVictimMinFood    = 2;    // only a pack with at least this much is worth robbing
+    int stealMax              = 2;    // most food one theft takes
+    int stealDesperate        = 90;   // at this hunger even an honest person's score jumps (threshold curve)
+    int watcherFear           = 40;   // "witnesses nearby" input = this per watcher (capped at 100)
+    int wStealHunger          = 3;    // Steal: hunger not covered by the pack (quadratic)
+    int wStealDesperate       = 12;   // Steal: starving (threshold at stealDesperate)
+    int wStealGreed           = 3;    // Steal: greed
+    int wStealDishonest       = 3;    // Steal: 100 - honesty
+    int wStealGrudge          = 2;    // Steal: a bad memory of the victim (revenge by theft)
+    int wStealEmpathy         = 3;    // Steal: empathy counts AGAINST
+    int wStealWatchers        = 2;    // Steal: people watching count AGAINST
+    int wStealFond            = 1;    // Steal: liking the victim counts AGAINST
+
+    // ---- Share (Day 4): give food to a hungry neighbour ----
+    int shareRadius           = 3;    // receiver must be within this many tiles
+    int shareNeedMin          = 60;   // the receiver must be at least this hungry (and carry no food)
+    int shareGiverHungerMax   = 60;   // a giver this hungry or more keeps his food
+    int shareKeep             = 2;    // the giver never gives away the last shareKeep food
+    int shareMax              = 3;    // most food one gift hands over
+    int wShareNeed            = 1;    // Share: receiver's hunger (quadratic); the gate shareNeedMin already filters
+    int wShareEmpathy         = 3;    // Share: empathy
+    int wShareLikes           = 4;    // Share: the giver's good opinion of the receiver (from memories)
+    int wShareDislikes        = 2;    // Share: a bad opinion counts AGAINST
+    int wShareGreed           = 3;    // Share: greed counts AGAINST
+
+    // ---- Hoard (Day 4): Forage that ignores "enough" ----
+    int hoardLimit            = 12;   // a pack bigger than this, seen by a hungry neighbour, is a Hoarding event
+    int hoardWitnessHunger    = 70;   // a witness must be at least this hungry to mind
+    int hoardCooldown         = 30;   // a witness who remembers a Hoarding event this recent does not trigger a new one
+    int hoardUnmetMax         = 50;   // hoarding is for the fed: a human whose unmet hunger is this high forages instead
+    int pileFull              = 25;   // a food pile of this size or more counts as plenty (small-pile input = 0)
+    int wHoardGreed           = 8;    // Hoard: greed (quadratic)
+    int wHoardScarce          = 2;    // Hoard: the pile is small (grab it before it is gone)
+    int wHoardEmpathy         = 1;    // Hoard: empathy counts AGAINST
+
+    // ---- Memory (Day 4): at most 24 slots per human, lowest score is evicted ----
+    int memoryDecayPct        = 97;   // recency decay per day (100 now, about 74 at 10 days, 40 at 30)
+    int memoryMinSalience     = 30;   // a memory below this is not worth a slot
+    int memWeightRecency      = 1;    // eviction score = (recency*this + salience*that) / (this + that)
+    int memWeightSalience     = 1;
+    int memRobbedValence      = -80;  // the victim of a theft
+    int memRobbedSalience     = 80;
+    int memSawTheftValence    = -50;  // a witness of a theft
+    int memSawTheftSalience   = 55;
+    int memSawHoardValence    = -40;  // a hungry witness of hoarding
+    int memSawHoardSalience   = 50;
+    int memGiftValence        = 50;   // the receiver of a gift
+    int memGiftSalience       = 55;
+    int grudgeOpinion         = -20;  // an opinion this low or lower counts as a grudge (cited as a cause)
+
+    // ---- Rumors (Day 5+) ----
     int beliefThreshold       = 30;   // below this a human will not repeat a rumor
     int minBelief             = 5;    // below this a rumor is not even believed
-    int memoryDecayPct        = 97;   // recency decay per day
+    int theftChancePct        = 8;    // original P1 skeleton field (not used: theft is a decision, not a dice roll)
     int rumorSpreadChancePct  = 20;   // original P1 skeleton field (not used yet)
 
     // ---- Society (Day 6+) ----

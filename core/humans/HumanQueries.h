@@ -7,6 +7,7 @@
 // Who uses it: P4 Human Inspector ("Why did he do it?"), tools/P3Run.
 #pragma once
 #include <string>
+#include "core/dsa/DynArray.h"
 #include "core/humans/Human.h"
 
 namespace tge {
@@ -41,10 +42,17 @@ inline const char* actionName(ActionType a) {
 //     laziness: input 50, curve 50, weight -2 = -100
 //   Runner-up: Idle (30), Rest (0)
 // Empty explanation (never decided yet) gives "No decision yet."
-inline std::string explanationText(const Human& h) {
+// Pass the humans array (explanationText(h, &humans)) and the header line also names the target of Steal /
+// Share: "Chosen: Steal from Haris (score 68)". Without it the line has no name.
+inline std::string explanationText(const Human& h, const DynArray<Human>* humans = nullptr) {
     const Explanation& e = h.lastWhy;
     if (e.lineCount == 0) return "No decision yet.";
-    std::string s = std::string("Chosen: ") + actionName(e.chosen) + " (score " + std::to_string(e.chosenScore) + ")\n";
+    std::string s = std::string("Chosen: ") + actionName(e.chosen);
+    if (humans && e.otherId >= 0 && (size_t)e.otherId < humans->size()) {
+        const char* prep = e.chosen == ActionType::Steal ? " from " : " with ";
+        s += prep + (*humans)[(size_t)e.otherId].name;
+    }
+    s += " (score " + std::to_string(e.chosenScore) + ")\n";
     for (int i = 0; i < e.lineCount; ++i) {
         const Explanation::Line& l = e.lines[i];
         int curve = l.weight != 0 ? l.contribution / l.weight : 0;

@@ -6,6 +6,10 @@ stateHash after Human.h v1 (same command): 0x858ca1c559fadfd3
 stateHash after Human.h v1.1 (same command): 0xc5f546c4b49c2ebb
 Day 2 p3run stateHash (seed 42, 60 days, pop 80, demo_overrides, no ecology): 0x85392a45105b4c14
 Day 3 p3run stateHash (seed 42, 60 days, pop 80, demo_overrides, P3Ecology + HumanSystem v1): 0x2852bcfe448e7f03
+Day 4 p3run stateHash (same command, HumanSystem v2): 0x8435e9ca50814706
+Day 4 p3run stateHash (seed 42, 365 days, pop 80, templates.json, no overrides): 0x13db11a511c83c66
+Day 4 p3run stateHash (famine: seed 7, 180 days, pop 80, templates.json, --tilefood 1 --regrow 0): 0x3084a6575a780275
+(all three identical under g++ and clang++; test suite 123/123 under g++, clang++ via the CI Makefile, and ASan+UBSan)
 
 | Day | Decision / question | Owner | Status |
 |---|---|---|---|
@@ -35,3 +39,19 @@ Day 3 p3run stateHash (seed 42, 60 days, pop 80, demo_overrides, P3Ecology + Hum
 | 3 | Explanation::runnerUpScore = -1 means "no runner-up" | P3 (P4 informed) | done |
 | 3 | SpatialGrid not used yet (nothing needs neighbours before Steal/witnesses on Day 4) | P3 | deferred |
 | 3 | Stats counters in HumanSystem are NOT saved/hashed (diagnostics only); a Metrics.foodEaten from P1 replaces the test counter | P1 | asked |
+| 4 | Opinions and reputation come from the 24 memory slots (derived, never stored), NOT from a relationship graph; the graph stays blocked on P1's findEdge / Edge w2,w3 / state hook | P3 | done; graph wiring is Day 5 and depends on P1 |
+| 4 | Memory keep-score = (recency*wR + salience*wS)/(wR+wS); recency = integer table of 100*0.97^age (days); the same-event-type relevance term is NOT built | P3 | done |
+| 4 | Opinion of X = sum over memories about X of valence*salience*recency*confidence/100^3, clamped to -100..100 | P3 | done |
+| 4 | `social::EV_SHARE` = EventType::Trade as a PLACEHOLDER until P1 adds EventType::Share (one-line change in Social.h) | P1 | asked |
+| 4 | `Explanation::otherId` added to Human.h (v1.2): the victim or receiver of the chosen action. Additive: not saved, not hashed | P3 (P1/P4 informed) | CONTRACT CHANGE |
+| 4 | `explanationText(h, &humans)` overload names the other person ("Steal from Edda"); the one-argument form still works | P3 (P4 informed) | done |
+| 4 | SpatialGrid is owned by HumanSystem, rebuilt every tick, neighbour lists sorted by id so results never depend on bucket order | P3 | done |
+| 4 | Steal = need gate (unmet hunger >= stealHungerMin 70) then traits/opportunity; a starving human (>= 90) steals whatever his traits; watchers count AGAINST | P3 | done |
+| 4 | Theft cause = the thief's Hunger event only while hungerFlag is true, plus an optional grudge event. Never inferred | P3 | done |
+| 4 | Contested victim: two thieves, one pack: the intent order (hash of tick,id) decides; the loser fails; items only move (conservation tested) | P3 | done |
+| 4 | Share: giver keeps shareKeep 2 food and has hunger < 60; receiver has hunger >= 60 and no food. Liking (from memories) counts FOR, disliking AGAINST | P3 | done |
+| 4 | Hoard = Forage that ignores "enough"; feasible only while unmet hunger < 50 and the pack is below carryMax 16 | P3 | done |
+| 4 | Hoarding event: a hungry neighbour (hunger >= 70) sees a pack > 12; one event per hoarder per 30 days; witnesses get one bad memory | P3 | done |
+| 4 | hoardTrustHit removed from Tuning.h (replaced by memSawHoardValence); unused constants theftChancePct and rumorSpreadChancePct stay until Day 5 | P3 | done |
+| 4 | Theft frequency in a famine is far below the guide's band (about 0.5 per 100 days in the 100-seed loop, 61 thefts in 100 seeds x 120 days); calibration needs P2's real world | P3 | OPEN, Day 7 |
+| 4 | No randomness anywhere in Day 4 code (the fifth `humanRng` stream is still missing) | P1 | asked |

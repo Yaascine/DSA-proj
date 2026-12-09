@@ -1,4 +1,5 @@
-// Human.h - human contract. P3 owns the model; this is v1.1 (Farm, farming and creativity removed).
+// Human.h - human contract. P3 owns the model; this is v1.2 (v1.1: Farm, farming and creativity removed;
+//          v1.2: Explanation::otherId added, nothing else changed, hash and save format are unchanged).
 // Purpose: plain-data human record used by P1 sim/history, P2 world, P3 society and P4 gui.
 // Rules: all values are integers 0..100 unless noted (wealth may exceed 100).
 //        Humans refer to each other by HumanId, never by pointer.
@@ -111,10 +112,13 @@ struct Memory {
 // lines[] holds the full detail for the CHOSEN action only (max 8 considerations):
 //   value = the input 0..100, weight = signed (negative = against), contribution = weight * curve(value).
 // runnerUp[] holds name + score only; a score of -1 means "no such runner-up".
+// otherId (v1.2, additive) = the human the chosen action is aimed at (the victim of Steal, the receiver
+// of Share), -1 for every other action. HumanQueries::explanationText(h, &humans) prints the name.
 // NOT hashed and NOT saved (recomputed every tick).
 struct Explanation {
     ActionType chosen = ActionType::Idle;
     int chosenScore = 0;
+    HumanId otherId = -1;
     struct Line { const char* what = ""; int value = 0, weight = 0, contribution = 0; };
     Line lines[8];
     int lineCount = 0;

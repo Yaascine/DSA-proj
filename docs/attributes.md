@@ -1,7 +1,7 @@
 # Attribute registry (P3)
 
 Rule: every attribute must change somewhere AND be read by a mechanism. If not, delete it.
-Ranges are 0..100 unless noted. "Status" says what exists TODAY (after Day 3) and what is planned.
+Ranges are 0..100 unless noted. "Status" says what exists TODAY (after Day 4) and what is planned.
 Every attribute is written through `Human::setAttr` (the single clamp). Attribute numbers come from `enum class Attr`
 in `core/humans/Human.h`; selectors 0..3 (hunger, health, wealth, happiness) are P1's original EditAttribute numbers.
 
@@ -12,10 +12,10 @@ in `core/humans/Human.h`; selectors 0..3 (hunger, health, wealth, happiness) are
 | health | -starveDamage while hunger or thirst is 100; +regen while both are low | death check | ACTIVE (Day 3); fire/flood/violence damage planned |
 | energy | -exertionCost per walking/foraging action; +restGain per Rest | Rest | ACTIVE (Day 3); "work speed" planned |
 | stress | famine, fire, flood, being robbed, scandal | decision noise, aggression | PLANNED (Day 4+); nothing writes or reads it yet |
-| greed | slow drift from success/scarcity | Steal, Hoard, Embezzle (+), Share (-) | PLANNED (Day 4) |
-| empathy | slow drift from kindness/trauma | Share, Rescue (+), Steal (-) | PLANNED (Day 4) |
+| greed | slow drift from success/scarcity | Steal (+), Hoard (+), Share (-); Embezzle planned | ACTIVE (Day 4, read only; drift planned) |
+| empathy | slow drift from kindness/trauma | Share (+), Steal (-), Hoard (-); Rescue planned | ACTIVE (Day 4, read only; drift planned) |
 | aggression | anger events | Revenge | PLANNED (Fight is not a separate action; violence happens inside Revenge) |
-| honesty | slow drift | lying in gossip, Steal/Embezzle (-) | PLANNED (Day 4-5) |
+| honesty | slow drift | Steal (-: dishonesty counts FOR stealing); lying in gossip, Embezzle planned | ACTIVE (Day 4, read only); gossip use PLANNED (Day 5) |
 | ambition | success/failure | leader election, Work | PLANNED (Day 6) |
 | jealousy | partner near others, rival success | gossip about rival, infidelity reaction | PLANNED (partly romance) |
 | loyalty | shared hardship | Share with kin/partner, Revenge for kin | PLANNED |
@@ -29,6 +29,10 @@ in `core/humans/Human.h`; selectors 0..3 (hunger, health, wealth, happiness) are
 | romanticDrive | age-based | Court eligibility | PLANNED, cuttable (romance is cut first) |
 | wealth | derived every tick: food + 2*wood + 3*stone | P1 wealth index / Gini | ACTIVE (derived; not a mechanism) |
 | happiness | P1 legacy | nothing yet | candidate for deletion (needs P1's OK: selector 3 must stay stable) |
+
+Day 4 adds no attribute. It adds MEMORY (Human::memory[24], already saved and hashed) which is the source of opinions:
+`HumanSystem::opinion(humans, who, about, now)` and `reputation(humans, who, now)` are derived from memories and never
+stored. Reputation = (average opinion of the observers who hold one + 100) / 2, 50 if nobody does.
 
 Deleted (no mechanism): sadness, female (Day 1); farming, creativity and the Farm action (Day 3, decision D3).
 

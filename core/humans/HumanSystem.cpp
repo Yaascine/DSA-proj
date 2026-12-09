@@ -1,5 +1,7 @@
-// HumanSystem.cpp - see HumanSystem.h. Read it top to bottom: helpers, then the four phases.
+// HumanSystem.cpp - see HumanSystem.h. Read it top to bottom: helpers, then the phases in tick order.
 #include "core/humans/HumanSystem.h"
+#include "core/humans/Memory.h"
+#include "core/humans/Social.h"
 #include "core/humans/Utility.h"
 #include "core/sim/SimContext.h"
 #include "core/dsa/Sorting.h"
@@ -31,12 +33,11 @@ using utility::Curve;
 
 // ---------------------------------------------------------------- small helpers
 
-int iabs(int v) { return v < 0 ? -v : v; }
+int imax(int a, int b) { return a > b ? a : b; }
+int imin(int a, int b) { return a < b ? a : b; }
+int clamp100(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
 
-int chebyshev(TileCoord a, TileCoord b) {
-    int dx = iabs(a.x - b.x), dy = iabs(a.y - b.y);
-    return dx > dy ? dx : dy;
-}
+int chebyshev(TileCoord a, TileCoord b) { return social::chebyshev(a, b); }
 
 bool inBounds(const World& w, int x, int y) {
     return x >= 0 && y >= 0 && x < w.width() && y < w.height();
@@ -89,9 +90,10 @@ bool stepToward(const World& w, TileCoord from, TileCoord to, TileCoord& next) {
     int dx = to.x - from.x, dy = to.y - from.y;
     int sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
     int sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
     TileCoord viaX{(int16_t)(from.x + sx), from.y};
     TileCoord viaY{from.x, (int16_t)(from.y + sy)};
-    const bool xFirst = iabs(dx) >= iabs(dy);
+    const bool xFirst = adx >= ady;
     for (int pass = 0; pass < 2; ++pass) {
         const bool tryX = (pass == 0) == xFirst;
         if (tryX) { if (sx != 0 && w.passable(viaX)) { next = viaX; return true; } }
@@ -100,13 +102,15 @@ bool stepToward(const World& w, TileCoord from, TileCoord to, TileCoord& next) {
     return false;
 }
 
-// Has the current action reached its own finish rule? (Idle and unused actions: always finished.)
+// Has the current action reached its own finish rule? (Idle, Steal, Share and unused actions: always
+// finished, so they are decided afresh every tick.)
 bool actionFinished(const Human& h, const HumanTuning& T) {
     switch (h.action) {
         case ActionType::Eat:    return h.hunger <= T.eatUntil || h.inv.food <= 0;
         case ActionType::Drink:  return h.thirst <= T.drinkUntil;
         case ActionType::Rest:   return h.energy >= T.restUntil;
         case ActionType::Forage: return h.inv.food >= T.forageGoal;
+        case ActionType::Hoard:  return h.inv.food >= T.carryMax;
         default:                 return true;
     }
 }
@@ -124,13 +128,14 @@ struct Option {
     Consideration c[utility::MAX_CONSIDERATIONS];
 };
 
-void addLine(Option& o, const char* what, Curve curve, int input, int weight) {
+void addLine(Option& o, const char* what, Curve curve, int input, int weight, int param = 0) {
     if (o.count >= utility::MAX_CONSIDERATIONS) return;
     Consideration& c = o.c[o.count++];
     c.what = what;                    // string literals only
     c.curve = curve;
     c.input = input;
     c.weight = weight;
+    c.param = param;
 }
 
 } // namespace
@@ -139,9 +144,20 @@ void addLine(Option& o, const char* what, Curve curve, int input, int weight) {
 
 void HumanSystem::onTick(SimContext& ctx) {
     updateNeeds(ctx);
+    rebuildGrid(ctx);
     decide(ctx);
     resolve(ctx);
+    stats_.hoardingEvents += social::noticeHoards(ctx, grid_, recency_, tune_.human);
     endOfTick(ctx);
+}
+
+int HumanSystem::opinion(const DynArray<Human>& humans, HumanId who, HumanId about, Tick now) const {
+    if (who < 0 || (size_t)who >= humans.size()) return 0;
+    return memory::opinionOf(humans[(size_t)who], about, now, recency_).value;
+}
+
+int HumanSystem::reputation(const DynArray<Human>& humans, HumanId who, Tick now) const {
+    return memory::reputationOf(humans, who, now, recency_);
 }
 
 // Phase 1: time passes for everybody.
@@ -170,27 +186,43 @@ void HumanSystem::updateNeeds(SimContext& ctx) {
     }
 }
 
-// Phase 2: every human chooses ONE action and queues ONE intent. Reads shared state, changes none.
+// Phase 2: the grid is DERIVED data. A fresh one every tick, filled from the positions, so it can never
+// disagree with the humans (and a loaded game needs nothing saved for it).
+void HumanSystem::rebuildGrid(SimContext& ctx) {
+    const World& world = *ctx.worldObj;
+    DynArray<Human>& humans = *ctx.humans;
+    grid_ = SpatialGrid(world.width(), world.height());
+    for (size_t i = 0; i < humans.size(); ++i) {
+        const Human& h = humans[i];
+        if (h.alive) grid_.move(h.id, TileCoord{-1, -1}, h.pos);      // "from" outside the map = just insert
+    }
+}
+
+// Phase 3: every human chooses ONE action and queues ONE intent. Reads shared state, changes none.
 void HumanSystem::decide(SimContext& ctx) {
     const HumanTuning& T = tune_.human;
     const World& world = *ctx.worldObj;
     DynArray<Human>& humans = *ctx.humans;
     intents_.clear();
 
+    const int lookRadius = imax(imax(T.theftRadius, T.witnessRadius), T.shareRadius);
+    DynArray<HumanId> near;                           // living neighbours, sorted by id
+
     for (size_t i = 0; i < humans.size(); ++i) {
         Human& h = humans[i];
         if (!h.alive) continue;
 
-        // ---- 1) look around: where is food, where is water?
+        // ---- 1) look around: where is food, where is water, who is close?
         // Standing on a good spot beats everything; a walker keeps its committed target while it
         // is still good (no dithering between two equally near tiles); otherwise search.
         TileCoord foodSpot{-1, -1}, waterSpot{-1, -1};
         int foodDist = 0, waterDist = 0;
         bool haveFood = false, haveWater = false;
+        const bool walkingForFood = h.action == ActionType::Forage || h.action == ActionType::Hoard;
 
-        if (h.inv.food < T.forageGoal) {              // a full pack does not forage: skip the search
+        if (h.inv.food < T.carryMax) {                // a full pack looks for nothing: skip the search
             if (spotOk(world, h.pos, Spot::Food)) { foodSpot = h.pos; foodDist = 0; haveFood = true; }
-            else if (h.action == ActionType::Forage && spotOk(world, h.target, Spot::Food) &&
+            else if (walkingForFood && spotOk(world, h.target, Spot::Food) &&
                      chebyshev(h.pos, h.target) <= T.searchRadius) {
                 foodSpot = h.target; foodDist = chebyshev(h.pos, foodSpot); haveFood = true;
             } else haveFood = findSpot(world, h.pos, T.searchRadius, Spot::Food, foodSpot, foodDist);
@@ -200,6 +232,26 @@ void HumanSystem::decide(SimContext& ctx) {
                  chebyshev(h.pos, h.target) <= T.searchRadius) {
             waterSpot = h.target; waterDist = chebyshev(h.pos, waterSpot); haveWater = true;
         } else haveWater = findSpot(world, h.pos, T.searchRadius, Spot::Water, waterSpot, waterDist);
+
+        social::neighbours(grid_, humans, h.pos, lookRadius, h.id, near);
+
+        // Hunger that the food in the pack does NOT already cover (what Forage and Steal care about).
+        const int unmet = clamp100(h.hunger - h.inv.food * T.eatRelief);
+
+        // Who could he rob? Only when truly hungry (the NEED), and only if his pack has room.
+        HumanId victimId = -1;
+        memory::Opinion victimOp;
+        if (unmet >= T.stealHungerMin && h.inv.food < T.carryMax) {
+            victimId = social::pickVictim(humans, near, h, T);
+            if (victimId >= 0) victimOp = memory::opinionOf(h, victimId, ctx.tick, recency_);
+        }
+        // Who could he feed? Only if he has food to spare and is not hungry himself.
+        HumanId receiverId = -1;
+        memory::Opinion receiverOp;
+        if (h.inv.food > T.shareKeep && h.hunger < T.shareGiverHungerMax) {
+            receiverId = social::pickRecipient(humans, near, h, T);
+            if (receiverId >= 0) receiverOp = memory::opinionOf(h, receiverId, ctx.tick, recency_);
+        }
 
         // ---- 2) one block per action: is it possible, and why would this human want it?
         Option opt[ACTION_COUNT];
@@ -218,8 +270,8 @@ void HumanSystem::decide(SimContext& ctx) {
 
         // Forage cares about hunger that the food in the pack does NOT already cover.
         Option& forage = opt[(int)ActionType::Forage];
-        forage.feasible = haveFood;
-        addLine(forage, "unmet hunger", Curve::Quad, h.hunger - h.inv.food * T.eatRelief, T.wForageHunger);
+        forage.feasible = haveFood && h.inv.food < T.forageGoal;
+        addLine(forage, "unmet hunger", Curve::Quad, unmet, T.wForageHunger);
         addLine(forage, "food nearby", Curve::Linear, 100 - T.nearFalloff * foodDist, T.wForageNear);
         addLine(forage, "laziness", Curve::Linear, h.laziness, -T.wForageLazy);   // AGAINST
 
@@ -227,6 +279,46 @@ void HumanSystem::decide(SimContext& ctx) {
         drink.feasible = haveWater;
         addLine(drink, "thirst", Curve::Quad, h.thirst, T.wDrinkThirst);
         addLine(drink, "water nearby", Curve::Linear, 100 - T.nearFalloff * waterDist, T.wDrinkNear);
+
+        // Hoard = Forage that ignores "enough": greed (quadratic), a small pile to grab, minus empathy.
+        Option& hoard = opt[(int)ActionType::Hoard];
+        // Hoarding is for the fed: a hungry human forages first (and steals if he must).
+        hoard.feasible = haveFood && unmet < T.hoardUnmetMax;     // haveFood already means "pack below carryMax"
+        if (hoard.feasible) {
+            const int pile = (int)world.tile(foodSpot).stock[(int)Resource::Food];
+            addLine(hoard, "greed", Curve::Quad, h.greed, T.wHoardGreed);
+            addLine(hoard, "small pile", Curve::Linear, 100 - imin(100, pile * 100 / T.pileFull), T.wHoardScarce);
+            addLine(hoard, "empathy", Curve::Linear, h.empathy, -T.wHoardEmpathy);   // AGAINST
+        }
+
+        // Steal: need + traits + opportunity. No single trait decides: the score is a weighted sum, so an
+        // honest person who is starving can still steal, and a greedy one who is not hungry cannot.
+        Option& steal = opt[(int)ActionType::Steal];
+        steal.feasible = victimId >= 0;
+        if (steal.feasible) {
+            const int watchers = social::countWatchers(humans, near, h, victimId, T);
+            addLine(steal, "unmet hunger", Curve::Quad, unmet, T.wStealHunger);
+            addLine(steal, "starving", Curve::Threshold, unmet, T.wStealDesperate, T.stealDesperate);
+            addLine(steal, "greed", Curve::Linear, h.greed, T.wStealGreed);
+            addLine(steal, "dishonesty", Curve::Linear, 100 - h.honesty, T.wStealDishonest);
+            addLine(steal, "grudge against victim", Curve::Linear, imax(0, -victimOp.value), T.wStealGrudge);
+            addLine(steal, "empathy", Curve::Linear, h.empathy, -T.wStealEmpathy);               // AGAINST
+            addLine(steal, "people watching", Curve::Linear, imin(100, watchers * T.watcherFear), -T.wStealWatchers);
+            addLine(steal, "likes the victim", Curve::Linear, imax(0, victimOp.value), -T.wStealFond);
+        }
+
+        // Share: the giver's empathy and opinion of the receiver, against greed. The receiver's need is a gate
+        // (pickRecipient), not the main reason.
+        Option& share = opt[(int)ActionType::Share];
+        share.feasible = receiverId >= 0;
+        if (share.feasible) {
+            const Human& r = humans[(size_t)receiverId];
+            addLine(share, "their hunger", Curve::Quad, r.hunger, T.wShareNeed);
+            addLine(share, "empathy", Curve::Linear, h.empathy, T.wShareEmpathy);
+            addLine(share, "likes them", Curve::Linear, imax(0, receiverOp.value), T.wShareLikes);
+            addLine(share, "dislikes them", Curve::Linear, imax(0, -receiverOp.value), -T.wShareDislikes);   // AGAINST
+            addLine(share, "greed", Curve::Linear, h.greed, -T.wShareGreed);                                   // AGAINST
+        }
 
         int score[ACTION_COUNT];
         bool feasible[ACTION_COUNT];
@@ -246,6 +338,8 @@ void HumanSystem::decide(SimContext& ctx) {
         h.lastWhy.chosenScore = score[(int)chosen];
         utility::fillExplanation(opt[(int)chosen].c, opt[(int)chosen].count, h.lastWhy);
         utility::rankOthers(score, feasible, chosen, h.lastWhy.runnerUp, h.lastWhy.runnerUpScore);
+        h.lastWhy.otherId = chosen == ActionType::Steal ? victimId
+                          : (chosen == ActionType::Share ? receiverId : -1);
 
         if (chosen != h.action) {
             ++stats_.actionSwitches;
@@ -254,8 +348,10 @@ void HumanSystem::decide(SimContext& ctx) {
         h.action = chosen;
         ++stats_.actionDays[(int)chosen];
         h.target = {-1, -1};
-        if (chosen == ActionType::Forage) h.target = foodSpot;
+        if (chosen == ActionType::Forage || chosen == ActionType::Hoard) h.target = foodSpot;
         if (chosen == ActionType::Drink) h.target = waterSpot;
+        if (chosen == ActionType::Steal) h.target = humans[(size_t)victimId].pos;     // the GUI can draw the line
+        if (chosen == ActionType::Share) h.target = humans[(size_t)receiverId].pos;
 
         // ---- 4) queue the intent
         Intent in;
@@ -271,8 +367,20 @@ void HumanSystem::decide(SimContext& ctx) {
                 else if (stepToward(world, h.pos, waterSpot, next)) { in.kind = IntentKind::Step; in.tile = next; queue = true; }
                 break;
             case ActionType::Forage:
-                if (h.pos == foodSpot) { in.kind = IntentKind::Take; in.tile = h.pos; queue = true; }
+            case ActionType::Hoard:
+                if (h.pos == foodSpot) {
+                    in.kind = IntentKind::Take; in.tile = h.pos; queue = true;
+                    in.amount = chosen == ActionType::Hoard ? T.carryMax : T.forageGoal;
+                }
                 else if (stepToward(world, h.pos, foodSpot, next)) { in.kind = IntentKind::Step; in.tile = next; queue = true; }
+                break;
+            case ActionType::Steal:
+                in.kind = IntentKind::Steal; in.other = victimId; in.amount = T.stealMax; queue = true;
+                // a grudge is cited as a cause only if it is strong enough to count as one
+                in.cause = victimOp.value <= T.grudgeOpinion ? victimOp.worstEvent : -1;
+                break;
+            case ActionType::Share:
+                in.kind = IntentKind::Share; in.other = receiverId; in.amount = T.shareMax; queue = true;
                 break;
             default: break;                                  // Idle (and actions not built yet): nothing to do
         }
@@ -280,8 +388,8 @@ void HumanSystem::decide(SimContext& ctx) {
     }
 }
 
-// Phase 3: apply the intents in hash-key order. Each one is rechecked: the world may have changed
-// since the decision (another human emptied the tile first).
+// Phase 4: apply the intents in hash-key order. Each one is rechecked: the world may have changed
+// since the decision (another human emptied the tile, took the food, or walked away).
 void HumanSystem::resolve(SimContext& ctx) {
     const HumanTuning& T = tune_.human;
     World& world = *ctx.worldObj;
@@ -297,14 +405,16 @@ void HumanSystem::resolve(SimContext& ctx) {
         switch (in.kind) {
             case IntentKind::Step:
                 if (world.passable(in.tile)) {
+                    grid_.move(h.id, h.pos, in.tile);        // keep the grid in step with the human
                     h.pos = in.tile;
                     ++stats_.steps;
                     h.setAttr(Attr::Energy, h.energy - T.exertionCost);
                 }
                 break;
             case IntentKind::Take: {
-                int want = T.forageGoal - h.inv.food;
-                if (want < 1) want = 1;
+                // The goal can have moved since the decision (a gift or a theft earlier in this tick).
+                int want = imin(in.amount, T.carryMax) - h.inv.food;
+                if (want < 1) break;
                 int amount = forageYield(h, T);
                 if (amount > want) amount = want;
                 int got = world.takeResource(in.tile, Resource::Food, amount);   // really taken, never created
@@ -329,11 +439,23 @@ void HumanSystem::resolve(SimContext& ctx) {
             case IntentKind::Rest:
                 h.setAttr(Attr::Energy, h.energy + T.restGain);
                 break;
+            case IntentKind::Steal: {
+                social::TheftResult r = social::doTheft(ctx, grid_, recency_, T, in.id, in.other, in.amount, in.cause);
+                if (r.done) { ++stats_.thefts; stats_.foodStolen += r.amount; }
+                else ++stats_.failedThefts;
+                break;
+            }
+            case IntentKind::Share: {
+                social::ShareResult r = social::doShare(ctx, recency_, T, in.id, in.other, in.amount);
+                if (r.done) { ++stats_.shares; stats_.foodShared += r.amount; }
+                else ++stats_.failedShares;
+                break;
+            }
         }
     }
 }
 
-// Phase 4: derived numbers, damage, regeneration, death. Done LAST so a human who eats this tick
+// Phase 6: derived numbers, damage, regeneration, death. Done LAST so a human who eats this tick
 // is not killed by the hunger he just fixed.
 void HumanSystem::endOfTick(SimContext& ctx) {
     const HumanTuning& T = tune_.human;
