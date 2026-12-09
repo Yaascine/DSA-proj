@@ -4,6 +4,7 @@
 // determinism, food conservation, bounded memory, save/load.
 // Tuning helpers switch a mechanism off (noShare / noSteal) so that a test sees only the one it is about.
 #include "doctest.h"
+#include <fstream>
 #include <string>
 #include "P3TestHelpers.h"
 #include "core/humans/HumanQueries.h"
@@ -54,6 +55,20 @@ const EventRecord* findEvent(const Simulation& sim, EventType type, int nth = 0)
     return nullptr;
 }
 
+// The real archetypes. ctest runs from another folder than `make test`, so try the usual relative paths.
+DynArray<Template> realTemplates() {
+    const char* candidates[] = {"data/populations/templates.json", "../data/populations/templates.json",
+                                "../../data/populations/templates.json", "../../../data/populations/templates.json"};
+    for (const char* path : candidates) {
+        std::ifstream probe(path);
+        if (!probe) continue;
+        DynArray<Template> t;
+        std::string err;
+        if (loadTemplatesFile(path, t, err)) return t;
+    }
+    return DynArray<Template>();
+}
+
 // A food-starved village: random placeholder world, every tile capped at `cap` food, no regrowth.
 struct Famine {
     Simulation sim;
@@ -63,9 +78,8 @@ struct Famine {
     Famine(uint64_t seed, int cap, int pop = 80) : sim(seed, 0), eco(0, cap), sys() {
         sim.addSystem(&eco);
         sim.addSystem(&sys);
-        std::string err;
-        DynArray<Template> real;
-        REQUIRE(loadTemplatesFile("data/populations/templates.json", real, err));
+        DynArray<Template> real = realTemplates();
+        REQUIRE(real.size() > 0);
         REQUIRE(PopulationGen::populate(sim, pop, real, Tuning()) == pop);
         World& w = sim.world();
         for (int y = 0; y < w.height(); ++y)
