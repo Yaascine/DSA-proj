@@ -21,7 +21,6 @@ const char* const NAME_POOL[] = {
 };
 const int NAME_POOL_SIZE = (int)(sizeof(NAME_POOL) / sizeof(NAME_POOL[0]));
 
-int clamp100(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
 int iabs(int v) { return v < 0 ? -v : v; }
 int chebyshev(int dx, int dy) { int ax = iabs(dx), ay = iabs(dy); return ax > ay ? ax : ay; }
 
@@ -65,7 +64,7 @@ int populate(Simulation& sim, int count, const DynArray<Template>& templates, co
     TileCoord centre{0, 0};
     if (!findCentre(world, true, centre) && !findCentre(world, false, centre)) return 0;
     DynArray<TileCoord> cand;
-    int radius = tune.popSpawnRadius;
+    int radius = tune.human.popSpawnRadius;
     for (;;) {
         cand.clear();
         for (int y = centre.y - radius; y <= centre.y + radius; ++y)
@@ -105,27 +104,27 @@ int populate(Simulation& sim, int count, const DynArray<Template>& templates, co
         // ages: mostly young adults, some middle-aged, a few elders
         int roll = rng.range(0, 99);
         int years;
-        if (roll < 100 - tune.popMiddlePct - tune.popElderPct) years = rng.range(18, 35);
-        else if (roll < 100 - tune.popElderPct)               years = rng.range(36, 55);
+        if (roll < 100 - tune.human.popMiddlePct - tune.human.popElderPct) years = rng.range(18, 35);
+        else if (roll < 100 - tune.human.popElderPct)               years = rng.range(36, 55);
         else                                                  years = rng.range(60, 78);
         h.ageDays = years * TICKS_PER_YEAR + rng.range(0, TICKS_PER_YEAR - 1);
 
         // traits: template mean +- noise, clamped to 0..100
         for (int a = ATTR_FIRST_TRAIT; a <= ATTR_LAST_TRAIT; ++a)
-            *h.attr((Attr)a) = clamp100(tpl.mean[a] + rng.range(-tune.popNoise, tune.popNoise));
+            h.setAttr((Attr)a, tpl.mean[a] + rng.range(-tune.human.popNoise, tune.human.popNoise));
 
-        // needs and state
-        h.hunger = rng.range(0, 30);
-        h.thirst = rng.range(0, 30);
-        h.health = 100;
-        h.energy = rng.range(70, 100);
-        h.stress = rng.range(0, 20);
-        h.anger = rng.range(0, 15);
-        h.loneliness = rng.range(0, 20);
-        h.romanticDrive = rng.range(20, 80);
+        // needs and state (every attribute goes through setAttr: the single clamp)
+        h.setAttr(Attr::Hunger, rng.range(0, 30));
+        h.setAttr(Attr::Thirst, rng.range(0, 30));
+        h.setAttr(Attr::Health, 100);
+        h.setAttr(Attr::Energy, rng.range(70, 100));
+        h.setAttr(Attr::Stress, rng.range(0, 20));
+        h.setAttr(Attr::Anger, rng.range(0, 15));
+        h.setAttr(Attr::Loneliness, rng.range(0, 20));
+        h.setAttr(Attr::RomanticDrive, rng.range(20, 80));
         h.inv.food = rng.range(0, 4);
-        h.wealth = 0;
-        h.happiness = 50;
+        h.setAttr(Attr::Wealth, 0);                // HumanSystem derives wealth from the inventory
+        h.setAttr(Attr::Happiness, 50);
         h.settlement = 0;                          // ASSUMPTION: one settlement
     }
     sim.metrics().births = birthsBefore;           // the starting population is not "births"

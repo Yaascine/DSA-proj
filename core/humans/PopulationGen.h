@@ -1,4 +1,4 @@
-// PopulationGen.h - builds the starting population (P3).
+// PopulationGen.h - builds the starting population (P3). Tuning: tune.human.pop*.
 // Purpose: turn templates + noise into humans placed on LAND in a village cluster.
 // Determinism: uses ONLY the population RNG stream (sim.rngPop()); fixed iteration order.
 // Complexity: O(count + tiles near the village centre).
